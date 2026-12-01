@@ -539,6 +539,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
+      assert.nestedPropertyVal(preview, "mac.identity", "-");
+      assert.nestedPropertyVal(preview, "mac.hardenedRuntime", false);
+      assert.nestedPropertyVal(preview, "mac.notarize", false);
       assert.deepStrictEqual(release.publish, [
         {
           provider: "github",
@@ -592,7 +595,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: false,
       });
-      // Nothing signs an unsigned macOS build after the flip, so the flip re-signs it ad hoc.
+      // The fuse flip re-signs Electron ad hoc, including runs that skip bundle signing.
       assert.deepEqual(yield* fuses("mac", "dmg", false), {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: true,

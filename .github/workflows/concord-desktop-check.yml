@@ -16,9 +16,35 @@ permissions:
   contents: read
 
 jobs:
-  linux:
+  desktop:
     if: github.repository == 'Get-Concord-AI/concord-app'
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            runner: ubuntu-24.04
+            platform: linux
+            target: deb
+            arch: x64
+            artifact: concord-desktop-linux
+          - name: macOS Apple silicon
+            runner: macos-26
+            platform: mac
+            target: dmg
+            arch: arm64
+            mach_o_arch: arm64
+            artifact: concord-desktop-macos-arm64
+          - name: macOS Intel
+            runner: macos-26-intel
+            platform: mac
+            target: dmg
+            arch: x64
+            mach_o_arch: x86_64
+            artifact: concord-desktop-macos-x64
     env:
       T3CODE_DESKTOP_UPDATE_REPOSITORY: Get-Concord-AI/concord-app
     steps:
@@ -34,21 +60,80 @@ jobs:
           git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout --detach FETCH_HEAD
-      - name: Install desktop build dependencies
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libsecret-1-dev pkg-config imagemagick libgtk-3-0t64 libnss3 libasound2t64 libgbm1
-          rustup toolchain install stable --profile minimal
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
       - uses: ./.github/actions/setup-ci-deps
       - name: Check Concord integration
         run: vp test run apps/server/src/concord scripts/build-desktop-artifact.test.ts
-      - name: Build Debian installer
+      - name: Build installer
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
         run: |
           upstream_version=$(cat apps/desktop/concord-upstream-version)
-          vp run dist:desktop:artifact --platform linux --target deb --arch x64 \
+          vp run dist:desktop:artifact --platform "$PLATFORM" --target "$TARGET" --arch "$ARCH" \
             --build-version "$upstream_version-concord.$GITHUB_RUN_NUMBER"
+      - name: Verify macOS installer
+        if: matrix.platform == 'mac'
+        shell: bash
+        env:
+          MACH_O_ARCH: ${{ matrix.mach_o_arch }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(release/*.dmg)
+          [[ "${#images[@]}" -eq 1 ]]
+          scratch=$(mktemp -d "$RUNNER_TEMP/concord-mac.XXXXXX")
+          mount="$scratch/installer"
+          mkdir -p "$mount" "$scratch/codex" "$scratch/claude"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "${images[0]}"
+          cleanup() {
+            if [[ -n "${server_pid:-}" ]]; then
+              kill "$server_pid" 2>/dev/null || true
+              wait "$server_pid" 2>/dev/null || true
+            fi
+            hdiutil detach -quiet "$mount"
+          }
+          trap cleanup EXIT
+          apps=("$mount/"*.app)
+          [[ "${#apps[@]}" -eq 1 ]]
+          app="${apps[0]}"
+          plist="$app/Contents/Info.plist"
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" == ai.getconcord.desktop ]]
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")
+          binary="$app/Contents/MacOS/$executable"
+          lipo -verify_arch "$MACH_O_ARCH" "$binary"
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            codesign --verify --deep --strict "$app"
+          fi
+          entry="$app/Contents/Resources/app.asar/apps/server/dist/bin.mjs"
+          ELECTRON_RUN_AS_NODE=1 T3CODE_TELEMETRY_ENABLED=false \
+            CODEX_HOME="$scratch/codex" CLAUDE_CONFIG_DIR="$scratch/claude" \
+            "$binary" "$entry" --base-dir "$scratch/state" --host 127.0.0.1 --port 16473 \
+            --no-browser --no-auto-bootstrap-project-from-cwd >"$scratch/server.log" 2>&1 &
+          server_pid=$!
+          for ((attempt = 0; attempt < 45; attempt++)); do
+            if curl -fsS -o "$scratch/index.html" http://127.0.0.1:16473/ 2>/dev/null; then
+              grep -Fq 'Concord Desktop' "$scratch/index.html"
+              exit 0
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          awk 'tolower($0) !~ /auth|pair|token/' "$scratch/server.log" >&2
+          echo "The packaged Concord backend did not serve the desktop renderer." >&2
+          exit 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: concord-desktop-linux
-          path: release/*.deb
+          name: ${{ matrix.artifact }}
+          path: release/*.${{ matrix.target }}
           if-no-files-found: error
