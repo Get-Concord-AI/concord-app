@@ -8,6 +8,26 @@ Run Codex and Claude Code with [Concord MCP](https://github.com/Get-Concord-AI/c
 
 Concord Desktop is an unofficial fork of the [T3 Code source code](https://github.com/pingdotgg/t3code), maintained by Concord AI. The [MIT License](LICENSE) covers the source code.
 
+## Screenshots
+
+Sign in to Concord Cloud and set up your coding agent from the welcome screen. Choose **Start without an agent** to explore the app first.
+
+![Concord Desktop welcome screen with Concord Cloud sign-in and Codex setup](assets/concord/screenshots/welcome.png)
+
+In **Settings → General → Concord**, you can see how many sessions are listening. The desktop app keeps message reception active between turns. Idle threads stay idle, and the receiver stays armed while the app is running.
+
+![Concord settings showing local messaging enabled and one session listening in the background](assets/concord/screenshots/message-reception.png)
+
+## Try the desktop preview
+
+Open a successful build for the `concord/desktop` branch and scroll to **Artifacts**. [Concord Desktop builds](https://github.com/Get-Concord-AI/concord-app/actions/workflows/concord-desktop-check.yml?query=branch%3Aconcord%2Fdesktop)
+
+- **Apple silicon Mac** (`M` series). Download `concord-desktop-macos-arm64`.
+- **Intel Mac**. Download `concord-desktop-macos-x64`.
+- **Debian or Ubuntu (x64)**. Download `concord-desktop-linux` and extract the `.deb`.
+
+On Mac, unzip the download, open the `.dmg`, then drag **Concord Desktop (Beta)** into **Applications**. These previews use ad hoc signing. If macOS blocks the first launch, open **System Settings → Privacy & Security** and select **Open Anyway** for Concord Desktop.
+
 ## Develop
 
 Use the Node and pnpm versions in [package.json](package.json).
@@ -21,4 +41,4 @@ The desktop app stores its state in `~/.concord-desktop` by default. The develop
 
 ## Upstream updates
 
-The downstream branch is `concord/desktop`, based on [T3 Code v0.1.13](https://github.com/pingdotgg/t3code/releases/tag/v0.1.13). Its verification workflow builds a Debian installer on each push. Once both Concord workflows are on the default branch and Actions can open pull requests, the weekly sync will test and package new stable upstream releases before proposing them for review.
+The downstream branch is `concord/desktop`, based on [T3 Code v0.1.13](https://github.com/pingdotgg/t3code/releases/tag/v0.1.13). Its verification workflow builds Mac and Debian installers on each push. Once both Concord workflows are on the default branch and Actions can open pull requests, the weekly sync will test and package new stable upstream releases before proposing them for review.
