@@ -23,12 +23,14 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
   AcpRegistryOperationError,
+  ConcordOperationError,
   CommandId,
   authScopeResponse,
   AuthAccessStreamError,
@@ -194,6 +196,8 @@ import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.t
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
+import * as ConcordCloud from "./concord/ConcordCloud.ts";
+import * as ConcordRuntime from "./concord/ConcordRuntime.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
@@ -1461,6 +1465,8 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  concord?: ConcordRuntime.ConcordRuntime["Service"],
+  concordCloud?: ConcordCloud.ConcordCloud["Service"],
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2792,6 +2798,22 @@ export const layerWsRpc = (
             );
             return { outcome };
           }),
+        [WS_METHODS.concordStatus]: () =>
+          concord?.status.pipe(
+            (status) => Stream.fromEffectSchedule(status, Schedule.spaced("2 seconds")),
+            Stream.changesWith(
+              (a, b) =>
+                a.connection === b.connection &&
+                a.listening === b.listening &&
+                a.reconnecting === b.reconnecting,
+            ),
+          ) ?? Stream.empty,
+        [WS_METHODS.concordLogin]: () =>
+          concordCloud?.startLogin ??
+          Effect.fail(new ConcordOperationError({ reason: "cloud_unavailable" })),
+        [WS_METHODS.concordSignOut]: () =>
+          concordCloud?.signOut ??
+          Effect.fail(new ConcordOperationError({ reason: "cloud_unavailable" })),
         [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
         [WS_METHODS.providerAuthRespond]: (input) =>
           Effect.annotateCurrentSpan({ instanceId: input.instanceId }).pipe(
@@ -3811,6 +3833,8 @@ export const WS_RPC_SERVER_OPTIONS = {
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
+    const concord = yield* Effect.serviceOption(ConcordRuntime.ConcordRuntime);
+    const concordCloud = yield* Effect.serviceOption(ConcordCloud.ConcordCloud);
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -3899,6 +3923,8 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              Option.getOrUndefined(concord),
+              Option.getOrUndefined(concordCloud),
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

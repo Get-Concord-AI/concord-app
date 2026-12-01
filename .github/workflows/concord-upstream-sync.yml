@@ -1,0 +1,53 @@
+name: Sync stable T3 Code release
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "18 9 * * 1"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: concord-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'Get-Concord-AI/concord-app'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: concord/desktop
+          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Propose the latest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release_tag=$(gh api repos/pingdotgg/t3code/releases/latest --jq .tag_name)
+          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --no-tags --filter=blob:none https://github.com/pingdotgg/t3code.git "refs/tags/$release_tag"
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            exit 0
+          fi
+          sync_branch="concord/upstream-$release_tag"
+          if ! git ls-remote --exit-code --heads origin "$sync_branch" >/dev/null; then
+            git switch -c "$sync_branch"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git merge --no-ff -m "chore: merge upstream T3 Code $release_tag" FETCH_HEAD
+            git push origin "$sync_branch"
+          fi
+          pr_count=$(gh pr list --base concord/desktop --head "$sync_branch" --state all --json number --jq length)
+          if [[ "$pr_count" -gt 0 ]]; then
+            exit 0
+          fi
+          gh pr create --base concord/desktop --head "$sync_branch" \
+            --title "Update to T3 Code $release_tag" \
+            --body "Merge the stable upstream release and verify Concord Desktop before publishing."

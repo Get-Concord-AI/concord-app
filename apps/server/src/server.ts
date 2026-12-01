@@ -175,6 +175,9 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as ConcordCloud from "./concord/ConcordCloud.ts";
+import * as ConcordMcpHttp from "./concord/ConcordMcpHttp.ts";
+import * as ConcordRuntime from "./concord/ConcordRuntime.ts";
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
@@ -933,11 +936,25 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
   ),
+  ConcordMcpHttp.layer,
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const concord = yield* ConcordRuntime.ConcordRuntime;
+      yield* startup.awaitCommandReady.pipe(
+        Effect.andThen(concord.start),
+        Effect.ignore,
+        Effect.forkScoped,
+      );
+    }),
+  ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),
 ).pipe(
+  Layer.provide(ConcordRuntime.layer),
+  Layer.provide(ConcordCloud.layer),
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),

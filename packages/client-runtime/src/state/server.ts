@@ -1550,6 +1550,20 @@ export function createServerEnvironmentAtoms<R, E>(
     hiddenThreadTagsAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    concordStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:concord:status",
+      tag: WS_METHODS.concordStatus,
+      idleTtlMs: 0,
+    }),
+    concordLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:concord:login",
+      tag: WS_METHODS.concordLogin,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    concordSignOut: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:concord:sign-out",
+      tag: WS_METHODS.concordSignOut,
+    }),
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",
       tag: WS_METHODS.providerAuthSubscribe,

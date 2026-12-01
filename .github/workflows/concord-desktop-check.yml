@@ -1,0 +1,35 @@
+name: Verify Concord Desktop
+
+on:
+  pull_request:
+    branches: [concord/desktop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: github.repository == 'Get-Concord-AI/concord-app'
+    runs-on: ubuntu-24.04
+    env:
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: Get-Concord-AI/concord-app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          rustup toolchain install stable --profile minimal
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Check Concord integration
+        run: vp test run apps/server/src/concord scripts/build-desktop-artifact.test.ts
+      - name: Build Debian installer
+        run: vp run dist:desktop:artifact --platform linux --target deb --arch x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: concord-desktop-linux
+          path: release/*.deb
+          if-no-files-found: error
