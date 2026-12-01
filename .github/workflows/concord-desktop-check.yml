@@ -70,6 +70,20 @@ jobs:
         with:
           toolchain: stable
       - uses: ./.github/actions/setup-ci-deps
+        if: matrix.platform != 'mac' || matrix.arch != 'x64'
+      - name: Set up the Intel Mac toolchain and dependencies
+        if: matrix.platform == 'mac' && matrix.arch == 'x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_version=$(jq -r '.engines.node' package.json)
+          pnpm_package=$(jq -r '.packageManager | split("+")[0]' package.json)
+          toolchain="$RUNNER_TEMP/concord-intel-toolchain"
+          npm install --prefix "$toolchain" --no-save --no-package-lock \
+            "node@$node_version" "$pnpm_package"
+          export PATH="$toolchain/node_modules/.bin:$PATH"
+          pnpm install --frozen-lockfile
+          printf '%s\n' "$toolchain/node_modules/.bin" "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Check Concord integration
         run: vp test run apps/server/src/concord scripts/build-desktop-artifact.test.ts
       - name: Build installer
@@ -111,7 +125,7 @@ jobs:
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" == ai.getconcord.desktop ]]
           executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")
           binary="$app/Contents/MacOS/$executable"
-          lipo -verify_arch "$MACH_O_ARCH" "$binary"
+          lipo "$binary" -verify_arch "$MACH_O_ARCH"
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             codesign --verify --deep --strict "$app"
           fi
