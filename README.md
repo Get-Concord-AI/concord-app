@@ -20,7 +20,7 @@ In **Settings → General → Concord**, you can see how many sessions are liste
 
 ## Try the desktop preview
 
-Open a successful build for the `concord/desktop` branch and scroll to **Artifacts**. [Concord Desktop builds](https://github.com/Get-Concord-AI/concord-app/actions/workflows/concord-desktop-check.yml?query=branch%3Aconcord%2Fdesktop)
+Sign in to GitHub, open a recent run, and look for your platform’s installer under **Artifacts**. Each installer is uploaded as soon as its job passes. [Concord Desktop builds](https://github.com/Get-Concord-AI/concord-app/actions/workflows/concord-desktop-check.yml)
 
 - **Apple silicon Mac** (`M` series). Download `concord-desktop-macos-arm64`.
 - **Intel Mac**. Download `concord-desktop-macos-x64`.
@@ -41,4 +41,4 @@ The desktop app stores its state in `~/.concord-desktop` by default. The develop
 
 ## Upstream updates
 
-The downstream branch is `concord/desktop`, based on [T3 Code v0.1.13](https://github.com/pingdotgg/t3code/releases/tag/v0.1.13). Its verification workflow builds Mac and Debian installers on each push. Once both Concord workflows are on the default branch and Actions can open pull requests, the weekly sync will test and package new stable upstream releases before proposing them for review.
+The downstream branch is `concord/desktop`, based on [T3 Code v0.1.13](https://github.com/pingdotgg/t3code/releases/tag/v0.1.13). Its verification workflow builds Mac and Debian installers. Once both Concord workflows are on the default branch and Actions can open pull requests, the weekly sync will test and package new stable upstream releases before proposing them for review.
