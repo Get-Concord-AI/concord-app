@@ -2159,6 +2159,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
+  const path = yield* Path.Path;
+  const hostHome = yield* HostProcess.HomeDirectory;
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
 
@@ -2358,15 +2360,44 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        // Hook overrides belong to the app's thread config and keep the user's file intact.
-        const readConcordHooks = (cwd: string | null | undefined) =>
-          ensureInitialized.pipe(
-            Effect.andThen(client.request("hooks/list", cwd == null ? {} : { cwds: [cwd] })),
+        const codexHome =
+          (resolvedRuntime?.config ?? adapterOptions.settings).homePath ||
+          (resolvedRuntime?.environment ?? adapterOptions.environment).CODEX_HOME ||
+          path.join(hostHome, ".codex");
+        // The legacy installer writes its commands to config.toml. Check the local
+        // hook sources before asking the app-server to enumerate their override keys.
+        const readConcordHooks = Effect.fn("CodexAdapterV2.readConcordHooks")(function* (
+          cwd: string | null | undefined,
+        ) {
+          const directory = cwd ?? input.runtimePolicy.cwd;
+          const candidates = new Set([codexHome]);
+          if (directory != null) {
+            let current = path.resolve(directory);
+            while (true) {
+              candidates.add(path.join(current, ".codex"));
+              const parent = path.dirname(current);
+              if (parent === current) break;
+              current = parent;
+            }
+          }
+          const legacyHooks = yield* Effect.forEach(
+            [...candidates].flatMap((directory) =>
+              ["config.toml", "hooks.json"].map((file) => path.join(directory, file)),
+            ),
+            (file) => fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => "")),
+            { concurrency: 4 },
+          );
+          if (!legacyHooks.some((file) => /\bconcord\s+inbox\s+/u.test(file))) return {};
+          return yield* ensureInitialized.pipe(
+            Effect.andThen(
+              client.request("hooks/list", directory == null ? {} : { cwds: [directory] }),
+            ),
             Effect.map((result) => concordHookState(result.data.flatMap((entry) => entry.hooks))),
             Effect.timeoutOption("2 seconds"),
             Effect.map(Option.getOrElse(() => ({}))),
             Effect.orElseSucceed(() => ({})),
           );
+        });
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,

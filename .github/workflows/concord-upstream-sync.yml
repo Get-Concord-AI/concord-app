@@ -29,6 +29,10 @@ jobs:
           fetch-depth: 0
           fetch-tags: false
           filter: blob:none
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
 
       - name: Prepare the latest stable release
         id: sync

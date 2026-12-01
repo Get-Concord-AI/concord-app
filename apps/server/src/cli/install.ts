@@ -19,7 +19,12 @@ import {
   recordPinnedRuntimeLauncher,
   writePosixLauncher,
 } from "../cloud/pinnedRuntime.ts";
-import { detectCliRunner, resolveCliCommand, resolveEntryPath } from "./invocation.ts";
+import {
+  detectCliRunner,
+  isConcordDesktopCliPath,
+  resolveCliCommand,
+  resolveEntryPath,
+} from "./invocation.ts";
 
 export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliInstallError", {
   reason: Schema.String,
@@ -53,7 +58,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
-    if (environment.T3CODE_DESKTOP_CLI_LAUNCHER === "1") {
+    if (isConcordDesktopCliPath(environment.T3CODE_CLI_PATH)) {
       return yield* new CliInstallError({
         reason: "Install the Concord CLI from Settings → About in the desktop app.",
       });

@@ -21,6 +21,7 @@ import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outb
 import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
 import { feedbackCommand } from "./cli/feedback.ts";
+import { CONCORD_DESKTOP_CLI_NAME, isConcordDesktopCliPath } from "./cli/invocation.ts";
 import { threadCommand } from "./cli/thread.ts";
 import { workflowCommand } from "./cli/workflow.ts";
 import { runDefaultServerCommand, serveCommand, startCommand } from "./cli/server.ts";
@@ -47,7 +48,6 @@ const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, Net
 
 const connectPublicConfigMissingMessage =
   "Concord Connect commands are unavailable: this build is missing Concord Connect public configuration.";
-const desktopCommandName = "concord-desktop-cli";
 
 class ConnectPublicConfigMissingError extends CliError.UserError {
   override get message() {
@@ -132,8 +132,9 @@ export const cli = makeCli();
 export function runCli() {
   extendConnectionAttemptTimeout();
   keepOutboundFetchOnHttp1();
-  const command =
-    process.env.T3CODE_DESKTOP_CLI_LAUNCHER === "1" ? makeCli({ name: desktopCommandName }) : cli;
+  const command = isConcordDesktopCliPath(process.env.T3CODE_CLI_PATH)
+    ? makeCli({ name: CONCORD_DESKTOP_CLI_NAME })
+    : cli;
   offerCliInstall({
     args: process.argv.slice(2),
     // A child started over IPC (a service launcher) has no one to answer.

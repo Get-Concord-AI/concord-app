@@ -22,10 +22,18 @@ jobs:
     env:
       T3CODE_DESKTOP_UPDATE_REPOSITORY: Get-Concord-AI/concord-app
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ inputs.checkout_ref || github.sha }}
-          persist-credentials: false
+      - name: Check out source
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ inputs.checkout_ref || github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach FETCH_HEAD
       - name: Install desktop build dependencies
         run: |
           sudo apt-get update

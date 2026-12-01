@@ -49,6 +49,7 @@ import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpda
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { isConcordDesktopCliPath } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
 
@@ -366,6 +367,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
+  if (isConcordDesktopCliPath(environment.T3CODE_CLI_PATH)) {
+    return yield* new CliUpdateError({
+      reason: "Update Concord from the desktop app's About settings.",
+    });
+  }
   const httpClient = yield* HttpClient.HttpClient;
   const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
