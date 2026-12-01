@@ -46,7 +46,8 @@ import { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 
 const connectPublicConfigMissingMessage =
-  "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration.";
+  "Concord Connect commands are unavailable: this build is missing Concord Connect public configuration.";
+const desktopCommandName = "concord-desktop-cli";
 
 class ConnectPublicConfigMissingError extends CliError.UserError {
   override get message() {
@@ -54,32 +55,37 @@ class ConnectPublicConfigMissingError extends CliError.UserError {
   }
 }
 
-const connectUnavailableCommand = Command.make("connect", {
-  command: Argument.String("command").pipe(Argument.variadic),
-}).pipe(
-  Command.withDescription("T3 Connect is unavailable in builds without public configuration."),
-  Command.unlisted,
-  Command.withHandler(() =>
-    Effect.fail(
-      new CliError.ShowHelp({
-        commandPath: ["t3", "connect"],
-        errors: [new ConnectPublicConfigMissingError({ cause: connectPublicConfigMissingMessage })],
-      }),
-    ),
-  ),
-);
-
-export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
-  Command.make("t3", { ...sharedServerCommandFlags }).pipe(
+const connectUnavailableCommand = (name: string) =>
+  Command.make("connect", {
+    command: Argument.String("command").pipe(Argument.variadic),
+  }).pipe(
     Command.withDescription(
-      "Run T3 Code in this terminal and open it in your browser. To use it from your other devices, run `t3 up`.",
+      "Concord Connect is unavailable in builds without public configuration.",
+    ),
+    Command.unlisted,
+    Command.withHandler(() =>
+      Effect.fail(
+        new CliError.ShowHelp({
+          commandPath: [name, "connect"],
+          errors: [
+            new ConnectPublicConfigMissingError({ cause: connectPublicConfigMissingMessage }),
+          ],
+        }),
+      ),
+    ),
+  );
+
+export const makeCli = ({ cloudEnabled = hasCloudPublicConfig, name = "t3" } = {}) =>
+  Command.make(name, { ...sharedServerCommandFlags }).pipe(
+    Command.withDescription(
+      `Run Concord in this terminal and open it in your browser. To use it from your other devices, run \`${name} up\`.`,
     ),
     Command.withHandler(runDefaultServerCommand),
     Command.withSubcommands([
       Command.make("help").pipe(
         Command.withDescription("Show command help."),
         Command.withHandler(() =>
-          Effect.fail(new CliError.ShowHelp({ commandPath: ["t3"], errors: [] })),
+          Effect.fail(new CliError.ShowHelp({ commandPath: [name], errors: [] })),
         ),
       ),
       acpMcpBridgeCommand,
@@ -117,7 +123,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       doctorCommand,
       policyCommand,
       triageCommand,
-      cloudEnabled ? connectCommand : connectUnavailableCommand,
+      cloudEnabled ? connectCommand : connectUnavailableCommand(name),
     ]),
   );
 
@@ -126,6 +132,8 @@ export const cli = makeCli();
 export function runCli() {
   extendConnectionAttemptTimeout();
   keepOutboundFetchOnHttp1();
+  const command =
+    process.env.T3CODE_DESKTOP_CLI_LAUNCHER === "1" ? makeCli({ name: desktopCommandName }) : cli;
   offerCliInstall({
     args: process.argv.slice(2),
     // A child started over IPC (a service launcher) has no one to answer.
@@ -137,7 +145,7 @@ export function runCli() {
     Effect.catchDefect(() => Effect.succeed(true)),
     Effect.flatMap((proceed) =>
       proceed
-        ? Command.run(cli, { version: packageJson.version })
+        ? Command.run(command, { version: packageJson.version })
         : Effect.sync(() => {
             process.exitCode = 130;
           }),

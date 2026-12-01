@@ -1,9 +1,16 @@
 name: Verify Concord Desktop
 
 on:
+  push:
+    branches: [concord/desktop]
   pull_request:
     branches: [concord/desktop]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -17,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
       - name: Install desktop build dependencies
         run: |

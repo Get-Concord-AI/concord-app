@@ -53,6 +53,11 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
+    if (environment.T3CODE_DESKTOP_CLI_LAUNCHER === "1") {
+      return yield* new CliInstallError({
+        reason: "Install the Concord CLI from Settings → About in the desktop app.",
+      });
+    }
     const script = windows
       ? "irm https://t3.codes/install.ps1 | iex"
       : "curl -fsSL https://t3.codes/install.sh | sh";
