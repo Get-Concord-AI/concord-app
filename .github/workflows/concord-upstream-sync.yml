@@ -55,7 +55,10 @@ jobs:
             git switch -c "$sync_branch"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git merge --no-ff -m "chore: merge upstream T3 Code $release_tag" FETCH_HEAD
+            git merge --no-ff --no-commit FETCH_HEAD
+            printf '%s\n' "${release_tag#v}" > apps/desktop/concord-upstream-version
+            git add apps/desktop/concord-upstream-version
+            git commit -m "chore: merge upstream T3 Code $release_tag"
             git push origin "$sync_branch"
           fi
           printf 'branch=%s\nrelease=%s\n' "$sync_branch" "$release_tag" >> "$GITHUB_OUTPUT"
