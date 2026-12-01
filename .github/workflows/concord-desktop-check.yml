@@ -32,7 +32,7 @@ jobs:
             arch: x64
             artifact: concord-desktop-linux
           - name: macOS Apple silicon
-            runner: macos-26
+            runner: macos-15
             platform: mac
             target: dmg
             arch: arm64
@@ -65,6 +65,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libsecret-1-dev pkg-config imagemagick libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+      - name: Select Xcode 26
+        if: matrix.runner == 'macos-15'
+        shell: bash
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        run: |
+          xcodebuild -version
+          printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
