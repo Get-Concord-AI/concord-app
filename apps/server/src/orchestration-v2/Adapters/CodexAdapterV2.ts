@@ -59,6 +59,7 @@ import {
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
 import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import type {
@@ -114,6 +115,11 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import {
+  DESKTOP_CONCORD_MCP_SERVER,
+  STANDALONE_CONCORD_MCP_NAMES,
+  desktopConcordAgentId,
+} from "../../concord/ConcordProviderConfig.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
@@ -1681,8 +1687,6 @@ export const CODEX_THREAD_CONFIG = {
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
 const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 const CODEX_T3_MCP_SERVER = "t3-code";
-const CODEX_STANDALONE_CONCORD_MCP_SERVER = "concord";
-const CODEX_DESKTOP_CONCORD_MCP_SERVER = "concord-desktop";
 // Holds T3 tools Codex must call directly, never from Code Mode. Calls arrive as
 // `t3-code-direct.<tool>`; t3McpToolPresentation.ts must keep resolving that form.
 const CODEX_T3_DIRECT_MCP_SERVER = "t3-code-direct";
@@ -1696,20 +1700,40 @@ const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"];
 interface ConfiguredCodexMcpServer {
   readonly name: string;
   readonly stdio: boolean;
+  readonly standaloneConcord: boolean;
 }
 
 function configuredCodexMcpServers(mcpServers: unknown): ReadonlyArray<ConfiguredCodexMcpServer> {
   if (mcpServers === null || typeof mcpServers !== "object") return [];
-  return Object.entries(mcpServers).map(([name, server]) => ({
-    name,
-    stdio:
-      server !== null &&
-      typeof server === "object" &&
-      typeof Reflect.get(server, "command") === "string",
-  }));
+  return Object.entries(mcpServers).map(([name, server]) => {
+    const command =
+      server !== null && typeof server === "object" ? Reflect.get(server, "command") : undefined;
+    const args =
+      server !== null && typeof server === "object" ? Reflect.get(server, "args") : undefined;
+    const executable =
+      typeof command === "string" ? command.split(/[/\\]/u).at(-1)?.toLowerCase() : undefined;
+    return {
+      name,
+      stdio: typeof command === "string",
+      standaloneConcord:
+        STANDALONE_CONCORD_MCP_NAMES.includes(name) ||
+        /^concord-mcp(?:\.(?:exe|cmd))?$/u.test(executable ?? "") ||
+        (/^concord(?:\.(?:exe|cmd))?$/u.test(executable ?? "") &&
+          Array.isArray(args) &&
+          args[0] === "mcp"),
+    };
+  });
 }
 
-const CONCORD_INBOX_HOOK = /^concord\s+inbox\s+(?:register|drain|observe|rewake|watch)(?:\s|$)/u;
+function isConcordHook(command: string | undefined) {
+  const [executable, group, action] = tokenizeCliArgs(command);
+  const name = executable?.split(/[/\\]/u).at(-1);
+  return (
+    /^concord(?:\.(?:exe|cmd))?$/iu.test(name ?? "") &&
+    (group === "hook" ||
+      (group === "inbox" && /^(?:register|drain|observe|rewake|watch)$/u.test(action ?? "")))
+  );
+}
 
 function concordHookState(
   hooks: ReadonlyArray<{
@@ -1720,10 +1744,7 @@ function concordHookState(
 ): Readonly<Record<string, Schema.Json>> {
   return Object.fromEntries(
     hooks
-      .filter(
-        (hook) =>
-          hook.handlerType === "command" && CONCORD_INBOX_HOOK.test(hook.command?.trim() ?? ""),
-      )
+      .filter((hook) => hook.handlerType === "command" && isConcordHook(hook.command))
       .map((hook) => [hook.key, { enabled: false }]),
   );
 }
@@ -1744,9 +1765,9 @@ function codexThreadRuntimeParams(input: {
   const configuredNames = new Set(configuredMcpServers.map(({ name }) => name));
   // Codex deep-merges per-thread overrides into the user's MCP tables. Keep the built-in
   // HTTP server under a free name so it cannot inherit another server's transport settings.
-  let concordServer = CODEX_DESKTOP_CONCORD_MCP_SERVER;
+  let concordServer = DESKTOP_CONCORD_MCP_SERVER;
   for (let suffix = 2; configuredNames.has(concordServer); suffix += 1) {
-    concordServer = `${CODEX_DESKTOP_CONCORD_MCP_SERVER}-${suffix}`;
+    concordServer = `${DESKTOP_CONCORD_MCP_SERVER}-${suffix}`;
   }
   const t3Server =
     mcpSession === undefined
@@ -1771,10 +1792,10 @@ function codexThreadRuntimeParams(input: {
               configuredMcpServers
                 // Codex splits config override keys on every dot.
                 .filter(
-                  ({ name, stdio }) =>
+                  ({ name, stdio, standaloneConcord }) =>
                     stdio &&
                     !name.includes(".") &&
-                    (mcpSession === undefined || name !== CODEX_STANDALONE_CONCORD_MCP_SERVER),
+                    (mcpSession === undefined || !standaloneConcord),
                 )
                 .map(({ name }) => [
                   `mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`,
@@ -1782,15 +1803,21 @@ function codexThreadRuntimeParams(input: {
                 ]),
             ),
           }),
-      ...(t3Server === undefined
+      ...(t3Server === undefined || mcpSession === undefined
         ? {}
         : {
+            "shell_environment_policy.set.CONCORD_AGENT_ID": desktopConcordAgentId(
+              mcpSession.environmentId,
+              mcpSession.threadId,
+            ),
             ...(input.concordHooks && Object.keys(input.concordHooks).length > 0
               ? { "hooks.state": input.concordHooks }
               : {}),
-            ...(configuredNames.has(CODEX_STANDALONE_CONCORD_MCP_SERVER)
-              ? { [`mcp_servers.${CODEX_STANDALONE_CONCORD_MCP_SERVER}.enabled`]: false }
-              : {}),
+            ...Object.fromEntries(
+              configuredMcpServers
+                .filter(({ name, standaloneConcord }) => standaloneConcord && !name.includes("."))
+                .map(({ name }) => [`mcp_servers.${name}.enabled`, false]),
+            ),
             [`mcp_servers.${concordServer}`]: {
               ...t3Server,
               url: `${t3Server.url}/concord`,
@@ -2406,7 +2433,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             (file) => fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => "")),
             { concurrency: 4 },
           );
-          if (!legacyHooks.some((file) => /\bconcord\s+inbox\s+/u.test(file))) return {};
+          if (
+            !legacyHooks.some((file) =>
+              /\bconcord(?:\.(?:exe|cmd))?["']?\s+(?:inbox|hook)\s+/iu.test(file),
+            )
+          ) {
+            return {};
+          }
           return yield* ensureInitialized.pipe(
             Effect.andThen(
               client.request("hooks/list", directory == null ? {} : { cwds: [directory] }),

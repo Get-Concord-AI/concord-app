@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalDate:off -- Bridge to the pinned Concord MCP package’s native, synchronous store and Fetch APIs.
-import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import { connectCloud, createCloudProxyServer } from "@concord-ai/concord-mcp/dist/cloud/proxy.js";
@@ -37,6 +36,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 
 import { type ConcordCloudLink } from "./ConcordCloud.ts";
+import { desktopConcordAgentId } from "./ConcordProviderConfig.ts";
 
 const receiverSeconds = 90;
 const receiveCapability = {
@@ -57,12 +57,7 @@ export function threadIdentity(
   threadId: ThreadId,
   kind: ConcordHarness,
 ): AgentIdentity {
-  const id = NodeCrypto.createHash("sha256")
-    .update(environmentId)
-    .update("\0")
-    .update(threadId)
-    .digest("hex");
-  return { agentId: `desktop:${id.slice(0, 24)}`, kind, origin: "session" };
+  return { agentId: desktopConcordAgentId(environmentId, threadId), kind, origin: "session" };
 }
 
 export type ConcordWorkspace = ReturnType<typeof workspacePaths>;

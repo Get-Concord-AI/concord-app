@@ -42,18 +42,23 @@ import * as ConcordCloud from "./ConcordCloud.ts";
 import * as ConcordRuntime from "./ConcordRuntime.ts";
 import { threadIdentity } from "./ConcordTransport.ts";
 
-it.effect("delivers a native Claude inbox message while the desktop thread is idle", () =>
+const providers = [
+  { provider: "claudeAgent", kind: "claude-code" },
+  { provider: "codex", kind: "codex" },
+] as const;
+
+it.effect.each(providers)("receives at the legacy $kind address while idle", ({ provider, kind }) =>
   Effect.gen(function* () {
     const now = DateTime.makeUnsafe("2026-12-02T00:00:00Z");
     const iso = IsoDateTime.make(DateTime.formatIso(now));
     const environmentId = EnvironmentId.make("desktop");
-    const threadId = ThreadId.make("claude-thread");
+    const threadId = ThreadId.make(`${kind}-thread`);
     const projectId = ProjectId.make("project");
-    const driver = ProviderDriverKind.make("claudeAgent");
-    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const driver = ProviderDriverKind.make(provider);
+    const instanceId = ProviderInstanceId.make(provider);
     const providerThreadId = ProviderThreadId.make("provider-thread");
     const nativeId = "88ab0a31-a361-4bf8-ad09-54af23539bdd";
-    const modelSelection = { instanceId, model: "claude" };
+    const modelSelection = { instanceId, model: provider };
     const eventBase = { threadId, occurredAt: now };
     const projection = yield* Ref.make(
       emptyProjection({
@@ -63,7 +68,7 @@ it.effect("delivers a native Claude inbox message while the desktop thread is id
         payload: {
           id: threadId,
           projectId,
-          title: "Idle Claude",
+          title: `Idle ${kind}`,
           providerInstanceId: instanceId,
           modelSelection,
           createdBy: "user",
@@ -165,8 +170,8 @@ it.effect("delivers a native Claude inbox message while the desktop thread is id
 
     yield* Effect.gen(function* () {
       const runtime = yield* ConcordRuntime.ConcordRuntime;
-      const desktopAgent = threadIdentity(environmentId, threadId, "claude-code").agentId;
-      const nativeAgent = agentIdForSession("claude-code", nativeId);
+      const desktopAgent = threadIdentity(environmentId, threadId, kind).agentId;
+      const nativeAgent = agentIdForSession(kind, nativeId);
       yield* runtime.start;
       yield* TestClock.adjust("2 seconds");
       assert.isDefined(repos.agentEndpoints.getByAgent(desktopAgent));
