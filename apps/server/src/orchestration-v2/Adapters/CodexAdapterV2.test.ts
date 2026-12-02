@@ -2956,7 +2956,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
-  it.effect("adds the session and Concord MCP servers and gives stdio servers the thread id", () =>
+  it.effect("isolates the built-in Concord MCP server from existing Codex MCP entries", () =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
@@ -2994,6 +2994,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     mcp_servers: {
                       envprobe: { command: "python3", env: { FOO: "bar" } },
                       concord: { command: "concord", args: ["mcp"] },
+                      "concord-desktop": { command: "node", args: ["user-server.js"] },
                       remote: { url: "https://example.com/mcp" },
                       "dotted.name": { command: "node" },
                     },
@@ -3021,7 +3022,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "features.concurrent_reasoning_summaries": true,
             "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.concord": {
+            "mcp_servers.concord-desktop.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+            "mcp_servers.concord.enabled": false,
+            "mcp_servers.concord-desktop-2": {
               url: "http://127.0.0.1:43123/mcp/concord",
               tool_timeout_sec: 45,
               http_headers: { Authorization: "Bearer secret-codex-token" },
