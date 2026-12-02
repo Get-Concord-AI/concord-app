@@ -18,6 +18,8 @@ In **Settings → General → Concord**, you can see how many sessions are liste
 
 ![Concord settings showing local messaging enabled and one session listening in the background](assets/concord/screenshots/message-reception.png)
 
+Codex and Claude Code threads opened in Concord Desktop use its built-in Concord integration even on machines with a standalone Concord install. Use the thread's `desktop:` Concord ID to address it. Sessions launched separately in a terminal use their CLI setup.
+
 ## Try the desktop preview
 
 Sign in to GitHub, open a recent run, and look for your platform’s installer under **Artifacts**. Each installer is uploaded as soon as its job passes. [Concord Desktop builds](https://github.com/Get-Concord-AI/concord-app/actions/workflows/concord-desktop-check.yml)

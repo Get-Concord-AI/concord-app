@@ -48,6 +48,7 @@ import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { desktopConcordAgentId } from "../../concord/ConcordProviderConfig.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -2968,7 +2969,42 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         authorizationHeader: "Bearer secret-codex-token",
         browserToolsAvailable: true,
       });
-      const requests: Array<unknown> = [];
+      const threadStart = {
+        cwd: "/workspace",
+        model: "gpt-5.4",
+        config: {
+          "tools.update_plan.enabled": true,
+          mcp_optional_startup_grace_ms: 10_000,
+          "features.concurrent_reasoning_summaries": true,
+          "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
+          "shell_environment_policy.set.CONCORD_AGENT_ID": desktopConcordAgentId(
+            EnvironmentId.make("environment-codex-mcp"),
+            ThreadId.make(`thread-${scenario}`),
+          ),
+          "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+          "mcp_servers.concord-desktop.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+          "mcp_servers.concord.enabled": false,
+          "mcp_servers.relay.enabled": false,
+          "mcp_servers.concord-desktop-2": {
+            url: "http://127.0.0.1:43123/mcp/concord",
+            tool_timeout_sec: 45,
+            http_headers: { Authorization: "Bearer secret-codex-token" },
+          },
+          "mcp_servers.t3-code": {
+            url: "http://127.0.0.1:43123/mcp",
+            tool_timeout_sec: 3_900,
+            http_headers: { Authorization: "Bearer secret-codex-token" },
+            disabled_tools: ["t3_thread_wait", "delegate_task"],
+          },
+          "mcp_servers.t3-code-direct": {
+            url: "http://127.0.0.1:43123/mcp",
+            tool_timeout_sec: 3_900,
+            http_headers: { Authorization: "Bearer secret-codex-token" },
+            enabled_tools: ["t3_thread_wait", "delegate_task"],
+            omit_tools_from: ["code_mode", "deferred"],
+          },
+        },
+      };
       const preamble = codexReplayPreamble({
         nativeThreadId: "launch-mcp-thread",
         nativeTurnId: "unused",
@@ -2994,6 +3030,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     mcp_servers: {
                       envprobe: { command: "python3", env: { FOO: "bar" } },
                       concord: { command: "concord", args: ["mcp"] },
+                      relay: { command: "/opt/homebrew/bin/concord-mcp" },
                       "concord-desktop": { command: "node", args: ["user-server.js"] },
                       remote: { url: "https://example.com/mcp" },
                       "dotted.name": { command: "node" },
@@ -3003,48 +3040,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             },
-            ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
+            {
+              type: "expect_outbound",
+              label: "thread/start",
+              frame: { id: 3, method: "thread/start", params: threadStart },
+            },
+            withReplayRequestId(preamble[4]!, 3),
           ],
         }),
-        () => Effect.void,
-        (method, params) =>
-          Effect.sync(() => {
-            if (method === "thread/start") requests.push(params);
-          }),
       );
-      assert.deepEqual(requests, [
-        {
-          cwd: "/workspace",
-          model: "gpt-5.4",
-          config: {
-            "tools.update_plan.enabled": true,
-            mcp_optional_startup_grace_ms: 10_000,
-            "features.concurrent_reasoning_summaries": true,
-            "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.concord-desktop.env.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.concord.enabled": false,
-            "mcp_servers.concord-desktop-2": {
-              url: "http://127.0.0.1:43123/mcp/concord",
-              tool_timeout_sec: 45,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
-            },
-            "mcp_servers.t3-code": {
-              url: "http://127.0.0.1:43123/mcp",
-              tool_timeout_sec: 3_900,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
-              disabled_tools: ["t3_thread_wait", "delegate_task"],
-            },
-            "mcp_servers.t3-code-direct": {
-              url: "http://127.0.0.1:43123/mcp",
-              tool_timeout_sec: 3_900,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
-              enabled_tools: ["t3_thread_wait", "delegate_task"],
-              omit_tools_from: ["code_mode", "deferred"],
-            },
-          },
-        },
-      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(

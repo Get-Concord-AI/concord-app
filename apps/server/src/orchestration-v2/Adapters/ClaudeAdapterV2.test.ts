@@ -87,6 +87,7 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
+import { claudeConcordSettings } from "../../concord/ClaudeConcordSettings.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -734,7 +735,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
 
 describe("ClaudeAdapterV2 MCP query overrides", () => {
   const MCP_SERVERS = {
-    concord: {
+    "concord-desktop": {
       type: "http",
       url: "http://127.0.0.1:43123/mcp/concord",
       headers: { Authorization: "Bearer secret-claude-token" },
@@ -904,7 +905,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.deepEqual(overrides, {
       allowedTools: ["Read", "mcp__t3-code__*"],
       mcpServers: {
-        concord: {
+        "concord-desktop": {
           type: "http",
           url: "http://127.0.0.1:43123/mcp/concord",
           headers: { Authorization: "Bearer secret-claude-token" },
@@ -3405,6 +3406,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
     url: "http://127.0.0.1:43123/mcp",
     headers: { Authorization: "Bearer dummy-mcp-credential" },
   };
+  const concordMcpServer = { ...t3McpServer, url: `${t3McpServer.url}/concord` };
   const openWith = (
     cli: ReturnType<typeof makeFakeClaudeCli>,
     native?: ProviderEventLoggers.EventNdjsonLogger,
@@ -3422,7 +3424,12 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { "t3-code": t3McpServer },
+            mcpServers: { "t3-code": t3McpServer, "concord-desktop": concordMcpServer },
+            sdkSettings: claudeConcordSettings(
+              { enabledPlugins: { "formatter@tools": true } },
+              "desktop:claude-fixture",
+              "/custom/bin:/usr/bin",
+            ),
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: cli.spawn,
@@ -3471,13 +3478,22 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
 
       assert.deepInclude(cli.controlRequests, {
         subtype: "mcp_set_servers",
-        servers: { "t3-code": t3McpServer },
+        servers: { "t3-code": t3McpServer, "concord-desktop": concordMcpServer },
       });
       assert.deepInclude(
         cli.controlRequests.find((request) => Reflect.get(request, "subtype") === "initialize"),
         { title: "Existing T3 title" },
       );
       const spawned = JSON.stringify(cli.spawns);
+      const args = cli.spawns[0]?.args ?? [];
+      const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}");
+      assert.deepInclude(settings.deniedMcpServers, { serverName: "concord" });
+      assert.deepEqual(settings.enabledPlugins, {
+        "formatter@tools": true,
+        "concord-relay@skills-dir": false,
+      });
+      assert.equal(settings.env.CONCORD_AGENT_ID, "desktop:claude-fixture");
+      assert.equal(settings.env.CONCORD_DESKTOP_USER_PATH, "/custom/bin:/usr/bin");
       assert.notInclude(spawned, "--title");
       assert.notInclude(spawned, "--mcp-config");
       assert.notInclude(spawned, "dummy-mcp-credential");

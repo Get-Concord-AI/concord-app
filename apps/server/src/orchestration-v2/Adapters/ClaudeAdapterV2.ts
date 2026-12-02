@@ -157,6 +157,7 @@ import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Schedule from "effect/Schedule";
+import type * as Scope from "effect/Scope";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -194,6 +195,14 @@ import {
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
 import * as ServerConfig from "../../config.ts";
+import {
+  claudeConcordSettings,
+  makeClaudeConcordHookShim,
+} from "../../concord/ClaudeConcordSettings.ts";
+import {
+  DESKTOP_CONCORD_MCP_SERVER,
+  desktopConcordAgentId,
+} from "../../concord/ConcordProviderConfig.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
@@ -1652,6 +1661,7 @@ export const layerQueryRunner: Layer.Layer<
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | Path.Path
+  | FileSystem.FileSystem
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
 > = Layer.effect(
@@ -1664,6 +1674,12 @@ export const layerQueryRunner: Layer.Layer<
     const agentScope = yield* AgentScope;
     const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
     const platform = yield* HostProcess.Platform;
+    const concordHookScope = yield* Effect.context<
+      FileSystem.FileSystem | Path.Path | Scope.Scope
+    >();
+    const concordHookShim = yield* Effect.cached(
+      makeClaudeConcordHookShim(platform).pipe(Effect.provide(concordHookScope)),
+    );
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
     const hostEnvironment = yield* HostProcess.Environment;
     const portDiscovery = yield* PortScanner.PortDiscovery;
@@ -1757,6 +1773,27 @@ export const layerQueryRunner: Layer.Layer<
       );
       // Send MCP credentials over stdin to keep them out of SDK argv and inherited command environments.
       const { mcpServers, ...sdkOptions } = input.options;
+      const environment = sdkOptions.env ?? hostEnvironment;
+      let settings = sdkOptions.settings;
+      if (mcpServers?.[DESKTOP_CONCORD_MCP_SERVER] !== undefined && typeof settings !== "string") {
+        const shim = yield* concordHookShim.pipe(
+          Effect.mapError((cause) => queryRunnerError(cause, "Concord hooks")),
+        );
+        const userPath =
+          settings?.env?.PATH ??
+          Object.entries(environment).find(([key]) => key.toUpperCase() === "PATH")?.[1] ??
+          "";
+        settings = {
+          ...settings,
+          env: {
+            ...settings?.env,
+            PATH: [shim, userPath].filter(Boolean).join(platform === "win32" ? ";" : ":"),
+            CONCORD_DESKTOP_USER_PATH: userPath,
+            CONCORD_BIN: "concord",
+            CONCORD_INBOX_STARTUP_ATTEMPTS: "1",
+          },
+        };
+      }
       // Jobs the agent starts inherit the thread, so port discovery can attribute their servers.
       let resumeSessionAt = sdkOptions.resumeSessionAt;
       let endsOnFailedRequest = false;
@@ -1782,9 +1819,10 @@ export const layerQueryRunner: Layer.Layer<
       }
       const queryOptions = {
         ...sdkOptions,
+        ...(settings === undefined ? {} : { settings }),
         ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
         env: {
-          ...(sdkOptions.env ?? hostEnvironment),
+          ...environment,
           // The CLI would re-run a failed request by itself, then run the resume prompt as a second turn.
           ...(input.resume && !endsOnFailedRequest
             ? {
@@ -2927,7 +2965,7 @@ export function claudeMcpQueryOverrides(input: {
   return {
     allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
     mcpServers: {
-      concord: {
+      [DESKTOP_CONCORD_MCP_SERVER]: {
         type: "http",
         url: `${session.endpoint}/concord`,
         headers: { Authorization: session.authorizationHeader },
@@ -14157,6 +14195,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
+          const sdkSettings =
+            launchArgSettings === undefined
+              ? undefined
+              : claudeSdkLaunchArgSettings(launchArgSettings);
+          const managedSdkSettings =
+            mcpSession === undefined
+              ? sdkSettings
+              : claudeConcordSettings(
+                  sdkSettings,
+                  desktopConcordAgentId(mcpSession.environmentId, turnInput.threadId),
+                  yield* resolveClaudeEnv(turnInput.runtimePolicy.cwd, launchArgSettings, "PATH"),
+                );
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -14174,9 +14224,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             // Delegated threads have no one typing, so they never ask for suggestions.
             promptSuggestions:
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
-            ...(launchArgSettings === undefined
-              ? {}
-              : { sdkSettings: claudeSdkLaunchArgSettings(launchArgSettings) }),
+            ...(managedSdkSettings === undefined ? {} : { sdkSettings: managedSdkSettings }),
             environment: claudeQueryEnvironment(
               adapterOptions.environment,
               turnInput.appThread,
