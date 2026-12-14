@@ -1,5 +1,7 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { concordHarnessForDriver } from "@t3tools/shared/concordAgentId";
+import { ConcordAgentIdCopyButton } from "./ConcordAgentIdCopyButton";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -30,6 +32,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   AuthOrchestrationOperateScope,
+  isListedThreadLineage,
   type ContextMenuSource,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -657,6 +660,7 @@ type SidebarThreadRowProps = {
   settlementSupported: boolean;
   snoozeSupported: boolean;
   pinningSupported: boolean;
+  concordMessagingSupported?: boolean;
   isPinned: boolean;
   sortable?: SortableThreadRowBag | undefined;
   dropVerb: SidebarDropVerb | null;
@@ -1440,6 +1444,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       providerEntryByInstanceId={props.providerEntryByInstanceId}
     />
   );
+  const concordProvider = props.providerEntryByInstanceId.get(thread.providerInstanceId);
+  const concordCopyButton =
+    props.concordMessagingSupported &&
+    !props.preview &&
+    !pendingSync &&
+    thread.archivedAt === null &&
+    isListedThreadLineage(thread.lineage) &&
+    concordProvider?.enabled &&
+    concordHarnessForDriver(concordProvider.driverKind) !== undefined ? (
+      <ConcordAgentIdCopyButton threadRef={threadRef} />
+    ) : null;
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
   const runningSubagents = thread.pendingBackgroundTasks.filter(
     (task) => task.kind === "subagent",
@@ -1572,8 +1587,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return issueBadge;
       case "agents":
         return (
-          <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
-            {providerIcon}
+          <span className="inline-flex shrink-0 items-center gap-1">
+            {concordCopyButton}
+            <span aria-hidden className="pointer-events-none inline-flex items-center">
+              {providerIcon}
+            </span>
           </span>
         );
       case "spacer":
@@ -1760,6 +1778,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {draftIndicator}
             {title}
             {multiline ? titleLineItems : null}
+            {!multiline || !shows("agents") ? concordCopyButton : null}
             {pinIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
@@ -1982,6 +2001,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
+            {shows("agents") ? null : concordCopyButton}
             {sortable?.isDragging ? (
               dragDestination
             ) : (

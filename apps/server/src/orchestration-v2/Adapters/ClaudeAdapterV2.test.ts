@@ -87,6 +87,7 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
+import { claudeConcordSettings } from "../../concord/ClaudeConcordSettings.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -733,7 +734,12 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
 });
 
 describe("ClaudeAdapterV2 MCP query overrides", () => {
-  const T3_MCP_SERVERS = {
+  const MCP_SERVERS = {
+    "concord-desktop": {
+      type: "http",
+      url: "http://127.0.0.1:43123/mcp/concord",
+      headers: { Authorization: "Bearer secret-claude-token" },
+    },
     "t3-code": {
       type: "http",
       url: "http://127.0.0.1:43123/mcp",
@@ -771,7 +777,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
         ...ClaudeAdapterV2.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
         ...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
       ],
-      mcpServers: T3_MCP_SERVERS,
+      mcpServers: MCP_SERVERS,
     });
     assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD));
   });
@@ -882,7 +888,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
           env: { SUPABASE_ACCESS_TOKEN: "token" },
         },
         gmail,
-        ...T3_MCP_SERVERS,
+        ...MCP_SERVERS,
       },
       sdkSettings: { skillOverrides: { "grill-me": "off" } },
     });
@@ -977,6 +983,11 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.deepEqual(overrides, {
       allowedTools: ["Read", "mcp__t3-code__*"],
       mcpServers: {
+        "concord-desktop": {
+          type: "http",
+          url: "http://127.0.0.1:43123/mcp/concord",
+          headers: { Authorization: "Bearer secret-claude-token" },
+        },
         "t3-code": {
           type: "http",
           url: "http://127.0.0.1:43123/mcp",
@@ -1010,7 +1021,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.equal(systemPrompt.preset, "claude_code");
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
-    assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
+    assert.notInclude(systemPrompt.append ?? "", "## Concord devices");
     const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
     assert.notInclude(JSON.stringify(logged), "secret-claude-token");
@@ -1030,7 +1041,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
   });
 });
 
-describe("ClaudeAdapterV2 T3 tool instructions", () => {
+describe("ClaudeAdapterV2 Concord tool instructions", () => {
   const options = (input: {
     readonly mcp: boolean;
     readonly deviceToolsAvailable: boolean;
@@ -1061,8 +1072,8 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
   });
 
   it("leaves the device block out without device access or without T3 tools", () => {
-    assert.notInclude(append({ mcp: true, deviceToolsAvailable: false }), "## T3 Code devices");
-    assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## T3 Code devices");
+    assert.notInclude(append({ mcp: true, deviceToolsAvailable: false }), "## Concord devices");
+    assert.notInclude(append({ mcp: false, deviceToolsAvailable: true }), "## Concord devices");
   });
 
   it("gives the agent feedback line only to a session with T3 tools", () => {
@@ -3607,6 +3618,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
     url: "http://127.0.0.1:43123/mcp",
     headers: { Authorization: "Bearer dummy-mcp-credential" },
   };
+  const concordMcpServer = { ...t3McpServer, url: `${t3McpServer.url}/concord` };
   const openWith = (
     cli: ReturnType<typeof makeFakeClaudeCli>,
     native?: ProviderEventLoggers.EventNdjsonLogger,
@@ -3624,7 +3636,12 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { "t3-code": t3McpServer },
+            mcpServers: { "t3-code": t3McpServer, "concord-desktop": concordMcpServer },
+            sdkSettings: claudeConcordSettings(
+              { enabledPlugins: { "formatter@tools": true } },
+              "desktop:claude-fixture",
+              "/custom/bin:/usr/bin",
+            ),
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: cli.spawn,
@@ -3673,13 +3690,22 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
 
       assert.deepInclude(cli.controlRequests, {
         subtype: "mcp_set_servers",
-        servers: { "t3-code": t3McpServer },
+        servers: { "t3-code": t3McpServer, "concord-desktop": concordMcpServer },
       });
       assert.deepInclude(
         cli.controlRequests.find((request) => Reflect.get(request, "subtype") === "initialize"),
         { title: "Existing T3 title" },
       );
       const spawned = JSON.stringify(cli.spawns);
+      const args = cli.spawns[0]?.args ?? [];
+      const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}");
+      assert.deepInclude(settings.deniedMcpServers, { serverName: "concord" });
+      assert.deepEqual(settings.enabledPlugins, {
+        "formatter@tools": true,
+        "concord-relay@skills-dir": false,
+      });
+      assert.equal(settings.env.CONCORD_AGENT_ID, "desktop:claude-fixture");
+      assert.equal(settings.env.CONCORD_DESKTOP_USER_PATH, "/custom/bin:/usr/bin");
       assert.notInclude(spawned, "--title");
       assert.notInclude(spawned, "--mcp-config");
       assert.notInclude(spawned, "dummy-mcp-credential");
@@ -8750,7 +8776,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
-    it.effect("shows what T3 Code's own tool asks without naming a server", () =>
+    it.effect("shows what Concord's own tool asks without naming a server", () =>
       Effect.gen(function* () {
         const { harness, elicit, awaitCard } = yield* startElicitationTurn();
         const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -8776,9 +8802,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.notProperty(cards().at(-1), "appName");
 
         // Asked by a server T3 Code did not register: its name is shown, as for any server.
-        yield* elicit({ ...own, serverName: "deploys", displayName: "T3 Code" });
+        yield* elicit({ ...own, serverName: "deploys", displayName: "Concord" });
         yield* awaitCard(2);
-        assert.deepInclude(cards().at(-1), { prompt: message, appName: "T3 Code" });
+        assert.deepInclude(cards().at(-1), { prompt: message, appName: "Concord" });
         assert.notProperty(cards().at(-1), "pushHooks");
 
         // Under T3 Code's name, but nothing T3 Code asked this thread.
@@ -8789,7 +8815,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
     );
 
-    it.effect("asks the person every time T3 Code's own tool asks", () =>
+    it.effect("asks the person every time Concord's own tool asks", () =>
       Effect.gen(function* () {
         const { harness, elicit, awaitCard } = yield* startElicitationTurn();
         const sessions = yield* McpProviderSessions.McpProviderSessions;

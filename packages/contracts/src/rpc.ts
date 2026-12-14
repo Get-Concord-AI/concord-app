@@ -194,6 +194,7 @@ import {
   ReviewDiffPreviewInput,
   ReviewDiffPreviewResult,
 } from "./review.ts";
+import { ConcordLogin, ConcordOperationError, ConcordStatus } from "./concord.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
@@ -540,6 +541,9 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  concordStatus: "concord.status",
+  concordLogin: "concord.login",
+  concordSignOut: "concord.signOut",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -861,6 +865,21 @@ const WsProviderConsumeResetCreditRpc = Rpc.make(WS_METHODS.providerConsumeReset
   payload: ProviderConsumeResetCreditInput,
   success: ProviderConsumeResetCreditResult,
   error: Schema.Union([ProviderSetupError, UsageLimitSourceError, EnvironmentAuthorizationError]),
+});
+
+const WsConcordStatusRpc = Rpc.make(WS_METHODS.concordStatus, {
+  stream: true,
+  success: ConcordStatus,
+});
+
+const WsConcordLoginRpc = Rpc.make(WS_METHODS.concordLogin, {
+  success: ConcordLogin,
+  error: ConcordOperationError,
+});
+
+const WsConcordSignOutRpc = Rpc.make(WS_METHODS.concordSignOut, {
+  success: Schema.Void,
+  error: ConcordOperationError,
 });
 
 const WsProviderAuthStartRpc = Rpc.make(WS_METHODS.providerAuthStart, {
@@ -2608,6 +2627,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsToolsListRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
+  WsConcordStatusRpc,
+  WsConcordLoginRpc,
+  WsConcordSignOutRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,
   WsChatGptReconnectProfileRpc,

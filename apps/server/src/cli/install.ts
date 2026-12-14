@@ -22,6 +22,7 @@ import {
 import {
   detectCliRunner,
   hostShellWord,
+  isConcordDesktopCliPath,
   resolveCliCommand,
   resolveEntryPath,
 } from "./invocation.ts";
@@ -58,6 +59,11 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
+    if (isConcordDesktopCliPath(environment.T3CODE_CLI_PATH)) {
+      return yield* new CliInstallError({
+        reason: "Install the Concord CLI from Settings → About in the desktop app.",
+      });
+    }
     const script = windows
       ? "irm https://t3.codes/install.ps1 | iex"
       : "curl -fsSL https://t3.codes/install.sh | sh";

@@ -37,7 +37,7 @@ export const BRAND_ASSET_PATHS = {
   developmentWebIcon512Png: "assets/dev/blueprint-web-icon-512x512.png",
 } as const;
 
-export type WebAssetBrand = "development" | "nightly" | "production";
+export type WebAssetBrand = "development" | "nightly" | "production" | "concord";
 
 export const WEB_ASSET_CHANNELS = ["latest", "nightly"] as const;
 
@@ -62,6 +62,14 @@ const WEB_ICON_TARGET_FILENAMES = {
 } as const;
 
 const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
+  concord: {
+    faviconIco: "assets/concord/icon.ico",
+    favicon16Png: "assets/concord/icon-16.png",
+    favicon32Png: "assets/concord/icon-32.png",
+    appleTouchIconPng: "assets/concord/apple-touch-icon.png",
+    icon192Png: "assets/concord/icon-192.png",
+    icon512Png: "assets/concord/icon-512.png",
+  },
   development: {
     faviconIco: BRAND_ASSET_PATHS.developmentWebFaviconIco,
     favicon16Png: BRAND_ASSET_PATHS.developmentWebFavicon16Png,
@@ -121,9 +129,9 @@ export function resolveWebIconOverrides(
   ];
 }
 
-export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("development", "dist/client");
+export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("concord", "dist/client");
 
 export const DEVELOPMENT_PUBLIC_ICON_OVERRIDES = resolveWebIconOverrides(
-  "development",
+  "concord",
   "apps/web/public",
 );

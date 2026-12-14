@@ -48,6 +48,7 @@ import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { desktopConcordAgentId } from "@t3tools/shared/concordAgentId";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -741,7 +742,7 @@ function codexReplayPreamble(input: {
         id: 1,
         method: "initialize",
         params: {
-          clientInfo: { name: "T3 Code", title: "T3 Code", version: packageJson.version },
+          clientInfo: { name: "Concord", title: "Concord", version: packageJson.version },
           capabilities: {
             experimentalApi: true,
             optOutNotificationMethods: ["turn/diff/updated"],
@@ -758,7 +759,7 @@ function codexReplayPreamble(input: {
       frame: {
         id: 1,
         result: {
-          userAgent: "T3 Code/0.156.1",
+          userAgent: "Concord/0.156.1",
           codexHome: "/tmp/codex-home",
           platformFamily: "unix",
           platformOs: "macos",
@@ -1390,7 +1391,7 @@ describe("CodexAdapterV2 session initialize", () => {
               frame: {
                 id: 1,
                 result: {
-                  userAgent: "T3 Code/0.144.3 (Mac OS 15.5.0; x86_64) unknown (T3 Code; 0.1.5)",
+                  userAgent: "Concord/0.144.3 (Mac OS 15.5.0; x86_64) unknown (Concord; 0.1.5)",
                   codexHome: "/tmp/codex-home",
                   platformFamily: "unix",
                   platformOs: "macos",
@@ -1414,7 +1415,7 @@ describe("CodexAdapterV2 session initialize", () => {
       assert.instanceOf(failure.cause, ProviderSetupError);
       assert.equal(
         failure.cause.message,
-        "Codex 0.144.3 does not work with this T3 Code release. Update Codex to >=0.159.0, then retry.",
+        "Codex 0.144.3 does not work with this Concord release. Update Codex to >=0.159.0, then retry.",
       );
     }).pipe(
       Effect.scoped,
@@ -1918,7 +1919,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     { serverName: "deploys", asked: true, expected: { own: false } },
     { serverName: "t3-code", asked: false, expected: { own: false } },
   ] as const)(
-    "shows an approval from $serverName (asked by T3 Code: $asked) as T3 Code's own: $expected.own",
+    "shows an approval from $serverName (asked by Concord: $asked) as Concord's own: $expected.own",
     ({ serverName, asked, expected }) =>
       Effect.gen(function* () {
         const nativeThreadId = "own-approval-thread";
@@ -2037,7 +2038,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each(["plan", "default"] as const)(
-    "shows what T3 Code's own tool asks to the person in a Full access turn (%s mode)",
+    "shows what Concord's own tool asks to the person in a Full access turn (%s mode)",
     (interactionMode) =>
       Effect.gen(function* () {
         const nativeThreadId = "own-approval-full-access-thread";
@@ -2112,7 +2113,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const request = yield* Effect.raceFirst(
           Queue.take(pending),
           harness.firstTerminal.pipe(
-            Effect.andThen(Effect.die("T3 Code's own request was answered without the person")),
+            Effect.andThen(Effect.die("Concord's own request was answered without the person")),
           ),
         );
         const card = harness.events.findLast(
@@ -3082,7 +3083,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
-  it.effect("adds the session MCP server and gives stdio servers the thread id", () =>
+  it.effect("isolates the built-in Concord MCP server from existing Codex MCP entries", () =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
@@ -3094,7 +3095,43 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         authorizationHeader: "Bearer secret-codex-token",
         browserToolsAvailable: true,
       });
-      const requests: Array<unknown> = [];
+      const threadStart = {
+        cwd: "/workspace",
+        model: "gpt-5.4",
+        threadSource: "user",
+        config: {
+          "tools.update_plan.enabled": true,
+          mcp_optional_startup_grace_ms: 10_000,
+          "features.concurrent_reasoning_summaries": true,
+          "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
+          "shell_environment_policy.set.CONCORD_AGENT_ID": desktopConcordAgentId(
+            EnvironmentId.make("environment-codex-mcp"),
+            ThreadId.make(`thread-${scenario}`),
+          ),
+          "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+          "mcp_servers.concord-desktop.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+          "mcp_servers.concord.enabled": false,
+          "mcp_servers.relay.enabled": false,
+          "mcp_servers.concord-desktop-2": {
+            url: "http://127.0.0.1:43123/mcp/concord",
+            tool_timeout_sec: 45,
+            http_headers: { Authorization: "Bearer secret-codex-token" },
+          },
+          "mcp_servers.t3-code": {
+            url: "http://127.0.0.1:43123/mcp",
+            tool_timeout_sec: 3_900,
+            http_headers: { Authorization: "Bearer secret-codex-token" },
+            disabled_tools: ["t3_thread_wait", "delegate_task"],
+          },
+          "mcp_servers.t3-code-direct": {
+            url: "http://127.0.0.1:43123/mcp",
+            tool_timeout_sec: 3_900,
+            http_headers: { Authorization: "Bearer secret-codex-token" },
+            enabled_tools: ["t3_thread_wait", "delegate_task"],
+            omit_tools_from: ["code_mode", "deferred"],
+          },
+        },
+      };
       const preamble = codexReplayPreamble({
         nativeThreadId: "launch-mcp-thread",
         nativeTurnId: "unused",
@@ -3119,6 +3156,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   config: {
                     mcp_servers: {
                       envprobe: { command: "python3", env: { FOO: "bar" } },
+                      concord: { command: "concord", args: ["mcp"] },
+                      relay: { command: "/opt/homebrew/bin/concord-mcp" },
+                      "concord-desktop": { command: "node", args: ["user-server.js"] },
                       remote: { url: "https://example.com/mcp" },
                       "dotted.name": { command: "node" },
                     },
@@ -3127,42 +3167,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             },
-            ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
+            {
+              type: "expect_outbound",
+              label: "thread/start",
+              frame: { id: 3, method: "thread/start", params: threadStart },
+            },
+            withReplayRequestId(preamble[4]!, 3),
           ],
         }),
-        () => Effect.void,
-        (method, params) =>
-          Effect.sync(() => {
-            if (method === "thread/start") requests.push(params);
-          }),
       );
-      assert.deepEqual(requests, [
-        {
-          cwd: "/workspace",
-          model: "gpt-5.4",
-          threadSource: "user",
-          config: {
-            "tools.update_plan.enabled": true,
-            mcp_optional_startup_grace_ms: 10_000,
-            "features.concurrent_reasoning_summaries": true,
-            "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
-            "mcp_servers.t3-code": {
-              url: "http://127.0.0.1:43123/mcp",
-              tool_timeout_sec: 3_900,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
-              disabled_tools: ["t3_thread_wait", "delegate_task"],
-            },
-            "mcp_servers.t3-code-direct": {
-              url: "http://127.0.0.1:43123/mcp",
-              tool_timeout_sec: 3_900,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
-              enabled_tools: ["t3_thread_wait", "delegate_task"],
-              omit_tools_from: ["code_mode", "deferred"],
-            },
-          },
-        },
-      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -3415,9 +3428,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect("adds the user's MCP servers and skill switches as their own config keys", () =>
     Effect.gen(function* () {
       const scenario = "user-mcp-servers";
+      const environmentId = EnvironmentId.make("environment-codex-user-tools");
+      const threadId = ThreadId.make(`thread-${scenario}`);
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("environment-codex-user-tools"),
-        threadId: ThreadId.make(`thread-${scenario}`),
+        environmentId,
+        threadId,
         providerSessionId: `provider-session-${scenario}`,
         providerInstanceId: ProviderInstanceId.make("codex"),
         endpoint: "http://127.0.0.1:43123/mcp",
@@ -3425,6 +3440,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         browserToolsAvailable: true,
         tools: {
           servers: [
+            {
+              name: "renamed-concord",
+              transport: { type: "stdio", command: "/opt/bin/concord-mcp", args: [], env: [] },
+            },
             {
               name: "linear",
               transport: {
@@ -3450,7 +3469,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           fingerprint: "a",
         },
       });
-      const requests: Array<{ readonly config: Record<string, unknown> }> = [];
+      const orchestratorServer = {
+        url: "http://127.0.0.1:43123/mcp",
+        tool_timeout_sec: 3_900,
+        http_headers: { Authorization: "Bearer secret-codex-token" },
+      };
       yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario,
@@ -3469,8 +3492,39 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                       id: 2,
                       method: "thread/start",
                       params: {
+                        cwd: "/workspace",
+                        model: "gpt-5.4",
+                        threadSource: "user",
                         config: {
                           ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                          "shell_environment_policy.set.T3CODE_THREAD_ID": threadId,
+                          "shell_environment_policy.set.CONCORD_AGENT_ID": desktopConcordAgentId(
+                            environmentId,
+                            threadId,
+                          ),
+                          "mcp_servers.linear": {
+                            url: "https://mcp.linear.app/mcp",
+                            http_headers: { Authorization: "Bearer lin" },
+                          },
+                          "mcp_servers.gmail": {
+                            url: "https://gmailmcp.googleapis.com/mcp/v1",
+                            http_headers: {},
+                            oauth: { client_id: "client-id", client_secret: "client-secret" },
+                          },
+                          "mcp_servers.concord-desktop": {
+                            ...orchestratorServer,
+                            url: `${orchestratorServer.url}/concord`,
+                            tool_timeout_sec: 45,
+                          },
+                          "mcp_servers.t3-code": {
+                            ...orchestratorServer,
+                            disabled_tools: ["t3_thread_wait", "delegate_task"],
+                          },
+                          "mcp_servers.t3-code-direct": {
+                            ...orchestratorServer,
+                            enabled_tools: ["t3_thread_wait", "delegate_task"],
+                            omit_tools_from: ["code_mode", "deferred"],
+                          },
                           skills: { config: [{ name: "grill-me", enabled: false }] },
                         },
                       },
@@ -3479,28 +3533,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 : entry,
             ),
         }),
-        () => Effect.void,
-        (method, params) =>
-          Effect.sync(() => {
-            if (method === "thread/start") {
-              requests.push(params as { readonly config: Record<string, unknown> });
-            }
-          }),
       );
-      const config = requests[0]?.config ?? {};
-      // One key per server, so launch-argument servers survive like with t3-code.
-      assert.deepEqual(config["mcp_servers.linear"], {
-        url: "https://mcp.linear.app/mcp",
-        http_headers: { Authorization: "Bearer lin" },
-      });
-      // A client the user registered with Google, which offers no self-registration.
-      assert.deepEqual(config["mcp_servers.gmail"], {
-        url: "https://gmailmcp.googleapis.com/mcp/v1",
-        http_headers: {},
-        oauth: { client_id: "client-id", client_secret: "client-secret" },
-      });
-      assert.isUndefined(config.mcp_servers);
-      assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -5522,7 +5555,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   item: {
                     type: itemType,
                     id,
-                    ...(itemType === "webSearch" ? { query: "T3 Code", action: null } : {}),
+                    ...(itemType === "webSearch" ? { query: "Concord", action: null } : {}),
                   },
                   ...timestamps,
                 },
@@ -5609,7 +5642,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(unfinished[0]?.id, unfinished[1]?.id);
         assert.deepEqual(unfinished[1]?.startedAt, DateTime.makeUnsafe(1782622443000));
         if (unfinished[1]?.type === "web_search") {
-          assert.deepEqual(unfinished[1].patterns, ["T3 Code"]);
+          assert.deepEqual(unfinished[1].patterns, ["Concord"]);
           assert.deepEqual(
             harness.events.flatMap((event) =>
               event.type === "node.updated" &&
