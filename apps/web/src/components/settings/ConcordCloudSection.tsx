@@ -48,27 +48,28 @@ function ConcordCloudSection({
   const connected = status.connection === "connected";
   const signingIn = status.connection === "signing_in";
   const reconnect = status.connection === "reconnect";
-  const changeConnection = async () => {
+  const updateConnection = async () => {
+    if (connected || signingIn) {
+      const exit = await signOut({ environmentId, input: undefined });
+      if (exit._tag !== "Success") throw squashAtomCommandFailure(exit);
+      return;
+    }
+    const exit = await login({ environmentId, input: undefined });
+    if (exit._tag !== "Success") throw squashAtomCommandFailure(exit);
+    await ensureLocalApi().shell.openExternal(exit.value.authorizationUrl);
+  };
+  const changeConnection = () => {
     setPending(true);
     setError(undefined);
-    try {
-      if (connected || signingIn) {
-        const exit = await signOut({ environmentId, input: undefined });
-        if (exit._tag !== "Success") throw squashAtomCommandFailure(exit);
-        return;
-      }
-      const exit = await login({ environmentId, input: undefined });
-      if (exit._tag !== "Success") throw squashAtomCommandFailure(exit);
-      await ensureLocalApi().shell.openExternal(exit.value.authorizationUrl);
-    } catch (cause) {
-      setError(
-        cause instanceof Error && cause.message
-          ? cause.message
-          : gt("Concord Cloud could not complete this action. Try again."),
-      );
-    } finally {
-      setPending(false);
-    }
+    void updateConnection()
+      .catch((cause: unknown) => {
+        setError(
+          cause instanceof Error && cause.message
+            ? cause.message
+            : gt("Concord Cloud could not complete this action. Try again."),
+        );
+      })
+      .finally(() => setPending(false));
   };
 
   const action = (
@@ -76,7 +77,7 @@ function ConcordCloudSection({
       variant={connected || signingIn ? "outline" : "default"}
       size="sm"
       disabled={pending}
-      onClick={() => void changeConnection()}
+      onClick={changeConnection}
     >
       {connected ? (
         <T>Sign out</T>
