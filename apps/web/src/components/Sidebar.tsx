@@ -3619,6 +3619,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           settlementSupported={serverConfigs.has(thread.environmentId)}
                           snoozeSupported={serverConfigs.has(thread.environmentId)}
                           pinningSupported={serverConfigs.has(thread.environmentId)}
+                          concordMessagingSupported={
+                            serverConfigs.get(thread.environmentId)?.environment.capabilities
+                              .concordMessaging === true
+                          }
                           isPinned={thread.pinnedAt != null}
                           dropVerb={
                             dragState?.activeKey === threadKey

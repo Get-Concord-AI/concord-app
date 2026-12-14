@@ -150,6 +150,13 @@ export const resolveCliCommand = (subcommand: string) =>
     formatCliCommand({ subcommand, entryPath, version: packageJson.version }),
   );
 
+export const CONCORD_DESKTOP_CLI_NAME = "concord-desktop-cli";
+
+export function isConcordDesktopCliPath(shim: string | undefined): shim is string {
+  const name = shim?.trim().split(/[\\/]/u).at(-1);
+  return name === CONCORD_DESKTOP_CLI_NAME || name === `${CONCORD_DESKTOP_CLI_NAME}.cmd`;
+}
+
 const shellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`;
 
@@ -187,11 +194,14 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
   const withArgs = (prefix: string) =>
     // An empty subcommand names the root `t3` command.
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
+  const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
+  if (isConcordDesktopCliPath(shim)) {
+    return { command: withArgs(`${hostShellWord(platform, shim)} ${subcommand}`), launcher: true };
+  }
   const command = yield* resolveCliCommand(subcommand);
   if (command !== `t3 ${subcommand}`) return { command: withArgs(command), launcher: false };
   const onPath = yield* resolveCommandPath("t3");
   if (onPath !== null) {
-    const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
     const fs = yield* FileSystem.FileSystem;
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
     // Windows `t3.cmd` shims are text files that never realpath to the executable they run.

@@ -10,6 +10,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
+import { buildCodexInitializeParams } from "../../provider/CodexProvider.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
@@ -162,6 +163,32 @@ export const CodexOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness
   driver: CodexAdapterV2.CODEX_DRIVER_KIND,
   decodeTranscript: (transcript) =>
     decodeCodexAppServerReplayTranscript(transcript).pipe(
+      Effect.map((decoded) => ({
+        ...decoded,
+        entries: decoded.entries.map((entry) => {
+          if (
+            entry.type !== "expect_outbound" ||
+            !Predicate.isObject(entry.frame) ||
+            entry.frame.method !== "initialize" ||
+            !Predicate.isObject(entry.frame.params) ||
+            !Predicate.isObject(entry.frame.params.clientInfo) ||
+            entry.frame.params.clientInfo.name !== "T3 Code"
+          ) {
+            return entry;
+          }
+          // Upstream recordings keep their original application name on disk.
+          return {
+            ...entry,
+            frame: {
+              ...entry.frame,
+              params: {
+                ...entry.frame.params,
+                clientInfo: buildCodexInitializeParams().clientInfo,
+              },
+            },
+          };
+        }),
+      })),
       Effect.mapError(
         (cause) =>
           new CodexReplayTranscriptDecodeError({

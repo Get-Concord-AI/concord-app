@@ -1,0 +1,88 @@
+name: Sync stable T3 Code release
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "18 9 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: concord-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'Get-Concord-AI/concord-app'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      branch: ${{ steps.sync.outputs.branch }}
+      release: ${{ steps.sync.outputs.release }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Prepare the latest stable release
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release_tag=$(gh api repos/pingdotgg/t3code/releases/latest --jq .tag_name)
+          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --no-tags --filter=blob:none https://github.com/pingdotgg/t3code.git "refs/tags/$release_tag"
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            exit 0
+          fi
+          sync_branch="concord/upstream-$release_tag"
+          pr_count=$(gh pr list --base main --head "$sync_branch" --state all --json number --jq length)
+          if [[ "$pr_count" -gt 0 ]]; then
+            exit 0
+          fi
+          if ! git ls-remote --exit-code --heads origin "$sync_branch" >/dev/null; then
+            git switch -c "$sync_branch"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git merge --no-ff --no-commit FETCH_HEAD
+            printf '%s\n' "${release_tag#v}" > apps/desktop/concord-upstream-version
+            git add apps/desktop/concord-upstream-version
+            git commit -m "chore: merge upstream T3 Code $release_tag"
+            git push origin "$sync_branch"
+          fi
+          printf 'branch=%s\nrelease=%s\n' "$sync_branch" "$release_tag" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: prepare
+    if: needs.prepare.outputs.branch != ''
+    uses: ./.github/workflows/concord-desktop-check.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.branch }}
+
+  propose:
+    needs: [prepare, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Open a pull request for the verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_BRANCH: ${{ needs.prepare.outputs.branch }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release }}
+        run: |
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" \
+            --title "Update to T3 Code $RELEASE_TAG" \
+            --body "The Concord integration tests passed and the desktop installers built successfully."
